@@ -28,7 +28,7 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
     /// </summary>
     internal sealed class TransponderSlotGenerator : ITransponderSlotGenerator
     {
-        private const int MaximumSlotsPerPlan = 300;
+        private const int MaximumSlotsPerRow = 300;
         private const int FrequencyPrecision = 12;
         private const double FrequencyComparisonTolerance = 1e-12;
 
@@ -80,16 +80,19 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
                     || !IsFinite(bandwidth) || bandwidth <= 0 || !IsFinite(limit) || limit < 0)
                     throw new SlotValidationException("Each plan row must have a positive bandwidth and step size, and a non-negative offset and limit.");
 
+                var rowSlots = 0;
                 double numberOfSlots = Math.Round(transponderBandwidth / bandwidth, MidpointRounding.AwayFromZero);
                 for (int i = 0; i < numberOfSlots; i++)
                 {
                     if (!TryCalculateFrequencies(i, transponderBandwidth, offset, step, bandwidth, limit, out _, out _))
                         break;
 
-                    if (++totalSlots > MaximumSlotsPerPlan)
+                    if (++rowSlots > MaximumSlotsPerRow)
                         throw new SlotValidationException(
-                            $"This plan would generate more than {MaximumSlotsPerPlan} slots. Update the plan configuration before generating slots, or contact the SatOps team if your use case requires more.");
+                            $"The configuration row for slot size {bandwidth} MHz would generate more than {MaximumSlotsPerRow} slots. Update the plan configuration before generating slots, or contact the SatOps team if your use case requires more slots of the same size.");
                 }
+
+                totalSlots += rowSlots;
             }
 
             var slots = new List<TransponderSlot>(totalSlots);

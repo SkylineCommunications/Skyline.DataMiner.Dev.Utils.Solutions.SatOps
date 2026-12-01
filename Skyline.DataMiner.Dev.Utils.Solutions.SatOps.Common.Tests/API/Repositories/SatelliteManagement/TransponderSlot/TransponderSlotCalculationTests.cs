@@ -66,18 +66,36 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
         }
 
         [TestMethod]
-        public void BuildSlots_MultipleRowsExceed300_ReportsLimitAndContact()
+        public void BuildSlots_MultipleRowsWith300Each_Succeeds()
         {
             var rows = new[]
             {
                 new TransponderPlanRow { Bandwidth = 1, StepSize = 1, Offset = 0, Limit = 300 },
-                new TransponderPlanRow { Bandwidth = 2, StepSize = 2, Offset = 298, Limit = 300 },
+                new TransponderPlanRow { Bandwidth = 2, StepSize = 2, Offset = 0, Limit = 600 },
             };
-            var generator = CreateGenerator(300, rows, out var planId);
+            var generator = CreateGenerator(600, rows, out var planId);
+
+            var slots = generator.BuildSlots(planId);
+
+            Assert.AreEqual(600, slots.Count);
+            Assert.AreEqual(300, slots.Count(slot => slot.Bandwidth == 1));
+            Assert.AreEqual(300, slots.Count(slot => slot.Bandwidth == 2));
+        }
+
+        [TestMethod]
+        public void BuildSlots_OneRowExceeds300_ReportsSlotSizeLimitAndContact()
+        {
+            var rows = new[]
+            {
+                new TransponderPlanRow { Bandwidth = 1, StepSize = 1, Offset = 0, Limit = 300 },
+                new TransponderPlanRow { Bandwidth = 2, StepSize = 2, Offset = 0, Limit = 602 },
+            };
+            var generator = CreateGenerator(602, rows, out var planId);
 
             var exception = Assert.ThrowsException<SlotValidationException>(() => generator.BuildSlots(planId));
 
             StringAssert.Contains(exception.Detail, "300");
+            StringAssert.Contains(exception.Detail, "slot size 2 MHz");
             StringAssert.Contains(exception.Detail, "contact the SatOps team");
             StringAssert.Contains(exception.Detail, "Update the plan configuration");
         }
