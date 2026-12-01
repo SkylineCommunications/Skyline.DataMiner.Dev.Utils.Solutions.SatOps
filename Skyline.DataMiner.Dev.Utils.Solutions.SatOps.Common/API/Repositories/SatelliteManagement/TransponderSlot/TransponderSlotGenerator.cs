@@ -28,6 +28,7 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
     /// </summary>
     internal sealed class TransponderSlotGenerator : ITransponderSlotGenerator
     {
+        private const int MaximumSlotsPerPlan = 300;
         private const int FrequencyPrecision = 12;
         private const double FrequencyComparisonTolerance = 1e-12;
 
@@ -67,7 +68,7 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
             if (planRows.GroupBy(row => row.Bandwidth).Any(group => group.Count() > 1))
                 throw new SlotValidationException("The plan contains multiple rows for the same bandwidth. Keep one row per bandwidth before regenerating slots.", isConflict: true);
 
-            var slots = new List<TransponderSlot>();
+            var totalSlots = 0;
             foreach (var row in planRows)
             {
                 double offset = row.Offset.GetValueOrDefault();
@@ -78,6 +79,26 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
                 if (!IsFinite(offset) || offset < 0 || !IsFinite(step) || step <= 0
                     || !IsFinite(bandwidth) || bandwidth <= 0 || !IsFinite(limit) || limit < 0)
                     throw new SlotValidationException("Each plan row must have a positive bandwidth and step size, and a non-negative offset and limit.");
+
+                double numberOfSlots = Math.Round(transponderBandwidth / bandwidth, MidpointRounding.AwayFromZero);
+                for (int i = 0; i < numberOfSlots; i++)
+                {
+                    if (!TryCalculateFrequencies(i, transponderBandwidth, offset, step, bandwidth, limit, out _, out _))
+                        break;
+
+                    if (++totalSlots > MaximumSlotsPerPlan)
+                        throw new SlotValidationException(
+                            $"This plan would generate more than {MaximumSlotsPerPlan} slots. Update the plan configuration before generating slots, or contact the SatOps team if your use case requires more.");
+                }
+            }
+
+            var slots = new List<TransponderSlot>(totalSlots);
+            foreach (var row in planRows)
+            {
+                double offset = row.Offset.GetValueOrDefault();
+                double step = row.StepSize.GetValueOrDefault();
+                double bandwidth = row.Bandwidth.GetValueOrDefault();
+                double limit = row.Limit.GetValueOrDefault();
 
                 foreach (var calc in CalculateSlots(transponderBandwidth, transponderStartFrequency, transponderDownlinkStartFrequency, offset, step, bandwidth, limit))
                 {
@@ -110,14 +131,10 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
             if (bandwidth <= 0)
                 yield break;
 
-            int numberOfSlots = (int)Math.Round(transponderBandwidth / bandwidth, MidpointRounding.AwayFromZero);
+            double numberOfSlots = Math.Round(transponderBandwidth / bandwidth, MidpointRounding.AwayFromZero);
             for (int i = 0; i < numberOfSlots; i++)
             {
-                double startFreq = Math.Round(offset + (i * step), FrequencyPrecision, MidpointRounding.AwayFromZero);
-                double stopFreq = Math.Round(startFreq + bandwidth, FrequencyPrecision, MidpointRounding.AwayFromZero);
-
-                if ((limit > 0 && stopFreq - limit > FrequencyComparisonTolerance) ||
-                    stopFreq - transponderBandwidth > FrequencyComparisonTolerance)
+                if (!TryCalculateFrequencies(i, transponderBandwidth, offset, step, bandwidth, limit, out var startFreq, out var stopFreq))
                     yield break;
 
                 double midpoint = (startFreq + stopFreq) / 2;
@@ -130,6 +147,22 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
                     DownlinkFrequency = midpoint + transponderDownlinkStartFrequency,
                 };
             }
+        }
+
+        private static bool TryCalculateFrequencies(
+            int index,
+            double transponderBandwidth,
+            double offset,
+            double step,
+            double bandwidth,
+            double limit,
+            out double startFrequency,
+            out double stopFrequency)
+        {
+            startFrequency = Math.Round(offset + (index * step), FrequencyPrecision, MidpointRounding.AwayFromZero);
+            stopFrequency = Math.Round(startFrequency + bandwidth, FrequencyPrecision, MidpointRounding.AwayFromZero);
+            return (limit <= 0 || stopFrequency - limit <= FrequencyComparisonTolerance)
+                && stopFrequency - transponderBandwidth <= FrequencyComparisonTolerance;
         }
 
         private static string GetAlphabetLetter(int index)

@@ -343,8 +343,10 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
                 var transponders = SatOpsApi.Transponders.ReadBySatellite(satellite.Id).ToList();
                 if (transponders.Any(item => item.DOMResource.HasValue && item.DOMResource.Value != Guid.Empty))
                 {
+                    var oldNameIsShared = Read(SatelliteExposers.Name.Equal(existing.Name))
+                        .Any(item => item.Id != satellite.Id);
                     return new SatelliteResourceRename(SatOpsApi.MediaOpsPlan)
-                        .Execute(transponders, satellite.Name, () => SaveUpdatedSatellite(satellite));
+                        .Execute(transponders, existing.Name, satellite.Name, !oldNameIsShared, () => SaveUpdatedSatellite(satellite));
                 }
             }
 

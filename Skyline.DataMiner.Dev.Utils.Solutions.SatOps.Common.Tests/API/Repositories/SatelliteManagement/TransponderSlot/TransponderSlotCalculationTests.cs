@@ -55,6 +55,56 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
         }
 
         [TestMethod]
+        public void BuildSlots_Exactly300Slots_Succeeds()
+        {
+            var row = new TransponderPlanRow { Bandwidth = 1, StepSize = 1, Offset = 0, Limit = 300 };
+            var generator = CreateGenerator(300, new[] { row }, out var planId);
+
+            var slots = generator.BuildSlots(planId);
+
+            Assert.AreEqual(300, slots.Count);
+        }
+
+        [TestMethod]
+        public void BuildSlots_MultipleRowsExceed300_ReportsLimitAndContact()
+        {
+            var rows = new[]
+            {
+                new TransponderPlanRow { Bandwidth = 1, StepSize = 1, Offset = 0, Limit = 300 },
+                new TransponderPlanRow { Bandwidth = 2, StepSize = 2, Offset = 298, Limit = 300 },
+            };
+            var generator = CreateGenerator(300, rows, out var planId);
+
+            var exception = Assert.ThrowsException<SlotValidationException>(() => generator.BuildSlots(planId));
+
+            StringAssert.Contains(exception.Detail, "300");
+            StringAssert.Contains(exception.Detail, "contact the SatOps team");
+            StringAssert.Contains(exception.Detail, "Update the plan configuration");
+        }
+
+        [TestMethod]
+        public void BuildSlots_CountUsesOffsetStepAndLimit_NotBandwidthRatioAlone()
+        {
+            var row = new TransponderPlanRow { Bandwidth = 1, StepSize = 2, Offset = 100, Limit = 300 };
+            var generator = CreateGenerator(1000, new[] { row }, out var planId);
+
+            var slots = generator.BuildSlots(planId);
+
+            Assert.AreEqual(100, slots.Count);
+        }
+
+        [TestMethod]
+        public void BuildSlots_ExtremeRatio_RejectsBeforeIntegerOverflow()
+        {
+            var row = new TransponderPlanRow { Bandwidth = double.Epsilon, StepSize = double.Epsilon, Offset = 0, Limit = 0 };
+            var generator = CreateGenerator(300, new[] { row }, out var planId);
+
+            var exception = Assert.ThrowsException<SlotValidationException>(() => generator.BuildSlots(planId));
+
+            StringAssert.Contains(exception.Detail, "300");
+        }
+
+        [TestMethod]
         public void CalculateSlots_RowTilingTheFullTransponder_ProducesAdjacentSlots()
         {
             // A 72 MHz transponder with a single 36 MHz row: bw = 36, step = 36, offset = 0.
@@ -153,6 +203,20 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             var result = sut.OnCreate(slots, s => s.ToList());
 
             Assert.AreEqual(18, result.Count);
+        }
+
+        private static TransponderSlotGenerator CreateGenerator(
+            double bandwidth, IEnumerable<TransponderPlanRow> rows, out Guid planId)
+        {
+            var plan = new TransponderPlan();
+            var transponder = new Transponder { Bandwidth = bandwidth, StartFrequency = 14000, DownlinkStartFreq = 11000 };
+            plan.Transponder = transponder.Id;
+            var api = new Mock<ISatOpsApi> { DefaultValue = DefaultValue.Mock };
+            api.Setup(value => value.TransponderPlans.Read(plan.Id)).Returns(plan);
+            api.Setup(value => value.Transponders.Read(transponder.Id)).Returns(transponder);
+            api.Setup(value => value.TransponderPlanRows.Read(It.IsAny<FilterElement<TransponderPlanRow>>())).Returns(rows);
+            planId = plan.Id;
+            return new TransponderSlotGenerator(api.Object);
         }
 
         private static TransponderSlot ToSlot(CalculatedSlot calculated)

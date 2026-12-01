@@ -17,7 +17,12 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
             this.planApi = planApi ?? throw new ArgumentNullException(nameof(planApi));
         }
 
-        internal Satellite Execute(IEnumerable<Transponder> transponders, string name, Func<Satellite> saveSatellite)
+        internal Satellite Execute(
+            IEnumerable<Transponder> transponders,
+            string oldName,
+            string name,
+            bool removeOldOption,
+            Func<Satellite> saveSatellite)
         {
             var resources = transponders
                 .Where(item => item.DOMResource.HasValue && item.DOMResource.Value != Guid.Empty)
@@ -35,12 +40,15 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
             var settings = resources.Select(resource => GetSatelliteSettings(resource, capability.Id)).ToList();
             var originalValues = settings.Select(setting => setting.Discretes.ToList()).ToList();
             var changedResources = new List<int>();
+            var addedDiscrete = false;
+            var oldRemovalAttempted = false;
+            var oldOptionExists = !string.IsNullOrEmpty(oldName) && capability.Discretes.Contains(oldName);
 
-            // Keep old options: existing jobs can still refer to them and must not be rewritten here.
             if (!capability.Discretes.Contains(name))
             {
                 capability.AddDiscrete(name);
                 planApi.Capabilities.Update(capability);
+                addedDiscrete = true;
             }
 
             try
@@ -55,11 +63,23 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
                     planApi.Resources.Update(resources[index]);
                 }
 
+                if (removeOldOption && oldOptionExists && !string.Equals(oldName, name, StringComparison.Ordinal))
+                {
+                    var currentCapability = planApi.Capabilities.Read(capability.Id)
+                        ?? throw new InvalidOperationException("The Satellite capability was not found.");
+                    if (currentCapability.Discretes.Contains(oldName))
+                    {
+                        oldRemovalAttempted = true;
+                        currentCapability.RemoveDiscrete(oldName);
+                        planApi.Capabilities.Update(currentCapability);
+                    }
+                }
+
                 return saveSatellite();
             }
             catch (Exception failure)
             {
-                RestoreResources(resources, settings, originalValues, changedResources, name, failure);
+                RestoreResources(resources, settings, originalValues, changedResources, oldName, name, failure, addedDiscrete, oldRemovalAttempted);
                 throw;
             }
         }
@@ -69,10 +89,32 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
             IReadOnlyList<CapabilitySettings> settings,
             IReadOnlyList<List<string>> originalValues,
             IEnumerable<int> changedResources,
+            string oldName,
             string name,
-            Exception failure)
+            Exception failure,
+            bool addedDiscrete,
+            bool oldRemovalAttempted)
         {
             var errors = new List<Exception> { failure };
+            if (oldRemovalAttempted)
+            {
+                try
+                {
+                    var capability = planApi.Capabilities.Read(PredefinedGuids.SatelliteCapabilityGuid)
+                        ?? throw new InvalidOperationException("The Satellite capability was not found.");
+                    if (!capability.Discretes.Contains(oldName))
+                    {
+                        capability.AddDiscrete(oldName);
+                        planApi.Capabilities.Update(capability);
+                    }
+                }
+                catch (Exception rollbackFailure)
+                {
+                    errors.Add(new InvalidOperationException(
+                        $"Could not restore Satellite capability option '{oldName}'.", rollbackFailure));
+                }
+            }
+
             foreach (var index in changedResources.Reverse())
             {
                 try
@@ -87,8 +129,27 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
                 }
             }
 
+            if (addedDiscrete && errors.Count == 1)
+            {
+                try
+                {
+                    var capability = planApi.Capabilities.Read(PredefinedGuids.SatelliteCapabilityGuid)
+                        ?? throw new InvalidOperationException("The Satellite capability was not found.");
+                    if (capability.Discretes.Contains(name))
+                    {
+                        capability.RemoveDiscrete(name);
+                        planApi.Capabilities.Update(capability);
+                    }
+                }
+                catch (Exception rollbackFailure)
+                {
+                    errors.Add(new InvalidOperationException(
+                        $"Could not remove Satellite capability option '{name}' after the failed rename.", rollbackFailure));
+                }
+            }
+
             if (errors.Count > 1)
-                throw new AggregateException($"Satellite '{name}' rename failed and resource rollback was incomplete.", errors);
+                throw new AggregateException($"Satellite '{name}' rename failed and rollback was incomplete.", errors);
         }
 
         private static CapabilitySettings GetSatelliteSettings(Resource resource, Guid capabilityId)

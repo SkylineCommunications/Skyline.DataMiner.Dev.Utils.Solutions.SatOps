@@ -31,7 +31,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             resources.Setup(api => api.Update(resource)).Callback(() => updated = true).Returns(resource);
 
             var result = CreateSut(resources, capabilities).Execute(
-                new[] { new Transponder { DOMResource = resource.Id } }, "New",
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", true,
                 () =>
                 {
                     Assert.IsTrue(updated);
@@ -39,12 +39,94 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
                 });
 
             Assert.AreEqual("New", result.Name);
-            CollectionAssert.AreEquivalent(new[] { "Old", "New" }, capability.Discretes.ToArray());
+            CollectionAssert.AreEquivalent(new[] { "New" }, capability.Discretes.ToArray());
             CollectionAssert.AreEqual(new[] { "New" }, resource.Capabilities.Single(item => item.Id == capability.Id).Discretes.ToArray());
             CollectionAssert.AreEqual(new[] { "Other" }, resource.Capabilities.Single(item => item.Id == otherCapabilityId).Discretes.ToArray());
             Assert.AreEqual(36m, ((RangeCapacitySetting)resource.Capacities.Single()).MaxValue);
             Assert.AreEqual("Transponder", resource.Name);
             resources.Verify(api => api.Update(resource), Times.Once);
+            capabilities.Verify(api => api.Update(capability), Times.Exactly(2));
+        }
+
+        [TestMethod]
+        public void Execute_OldNameSharedWithAnotherSatellite_KeepsOldOption()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old");
+            var resource = CreateResource("Old");
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            capabilities.Setup(api => api.Update(capability)).Returns(capability);
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.Setup(api => api.Update(resource)).Returns(resource);
+
+            CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false,
+                () => new Satellite { Name = "New" });
+
+            CollectionAssert.AreEqual(new[] { "Old", "New" }, capability.Discretes.ToArray());
+            capabilities.Verify(api => api.Update(capability), Times.Once);
+        }
+
+        [TestMethod]
+        public void Execute_OldOptionInUse_RollsBackResourceAndNewOptionWithoutSaving()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old");
+            var resource = CreateResource("Old");
+            var failure = new InvalidOperationException("Old option is in use");
+            var writes = 0;
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            capabilities.Setup(api => api.Update(capability)).Returns(() =>
+            {
+                if (++writes == 2)
+                {
+                    capability.AddDiscrete("Old");
+                    throw failure;
+                }
+
+                return capability;
+            });
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.Setup(api => api.Update(resource)).Returns(resource);
+            var saved = false;
+
+            var actual = Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", true,
+                () => { saved = true; return new Satellite(); }));
+
+            Assert.AreSame(failure, actual);
+            Assert.IsFalse(saved);
+            CollectionAssert.AreEqual(new[] { "Old" }, resource.Capabilities.Single().Discretes.ToArray());
+            CollectionAssert.AreEqual(new[] { "Old" }, capability.Discretes.ToArray());
+            Assert.AreEqual(3, writes);
+        }
+
+        [TestMethod]
+        public void Execute_SaveFailsAfterOldOptionRemoved_RestoresOptionBeforeResource()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old");
+            var resource = CreateResource("Old");
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            capabilities.Setup(api => api.Update(capability)).Returns(capability);
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.Setup(api => api.Update(resource)).Callback(() =>
+            {
+                if (resource.Capabilities.Single().Discretes.Contains("Old"))
+                    Assert.IsTrue(capability.Discretes.Contains("Old"));
+            }).Returns(resource);
+            var failure = new InvalidOperationException("DOM save failed");
+
+            var actual = Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", true,
+                () => throw failure));
+
+            Assert.AreSame(failure, actual);
+            CollectionAssert.AreEqual(new[] { "Old" }, capability.Discretes.ToArray());
+            CollectionAssert.AreEqual(new[] { "Old" }, resource.Capabilities.Single().Discretes.ToArray());
         }
 
         [TestMethod]
@@ -63,7 +145,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
                     new Transponder { DOMResource = resource.Id },
                     new Transponder { DOMResource = resource.Id },
                     new Transponder(),
-                }, "New", () => new Satellite());
+                }, "Old", "New", false, () => new Satellite());
 
             resources.Verify(api => api.Read(resource.Id), Times.Once);
             resources.VerifyNoOtherCalls();
@@ -79,7 +161,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             var saved = false;
 
             Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
-                new[] { new Transponder { DOMResource = Guid.NewGuid() } }, "New",
+                new[] { new Transponder { DOMResource = Guid.NewGuid() } }, "Old", "New", false,
                 () => { saved = true; return new Satellite(); }));
 
             Assert.IsFalse(saved);
@@ -99,7 +181,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             var saved = false;
 
             Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
-                new[] { new Transponder { DOMResource = resource.Id } }, "New",
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false,
                 () => { saved = true; return new Satellite(); }));
 
             Assert.IsFalse(saved);
@@ -123,7 +205,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             var failure = new InvalidOperationException("DOM save failed");
 
             var actual = Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
-                new[] { new Transponder { DOMResource = resource.Id } }, "New", () => throw failure));
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => throw failure));
 
             Assert.AreSame(failure, actual);
             CollectionAssert.AreEqual(new[] { "New", "Old" }, writes);
@@ -146,13 +228,106 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             var saved = false;
 
             Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
-                new[] { new Transponder { DOMResource = first.Id }, new Transponder { DOMResource = second.Id } }, "New",
+                new[] { new Transponder { DOMResource = first.Id }, new Transponder { DOMResource = second.Id } }, "Old", "New", false,
                 () => { saved = true; return new Satellite(); }));
 
             Assert.IsFalse(saved);
             CollectionAssert.AreEqual(new[] { "Old" }, first.Capabilities.Single().Discretes.ToArray());
             CollectionAssert.AreEqual(new[] { "Old" }, second.Capabilities.Single().Discretes.ToArray());
             resources.Verify(api => api.Update(first), Times.Exactly(2));
+        }
+
+        [TestMethod]
+        public void Execute_ResourceUpdateFails_RemovesNewCapabilityOptionAfterRestoringResources()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old");
+            var latestCapability = CreateCapability("Old", "New", "Other");
+            var resource = CreateResource("Old");
+            capabilities.SetupSequence(api => api.Read(capability.Id)).Returns(capability).Returns(latestCapability);
+            var writes = new List<string[]>();
+            capabilities.Setup(api => api.Update(It.IsAny<Capability>()))
+                .Callback<Capability>(item => writes.Add(item.Discretes.ToArray()))
+                .Returns<Capability>(item => item);
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            var failure = new InvalidOperationException("Updating the resource would quarantine a job.");
+            resources.SetupSequence(api => api.Update(resource)).Throws(failure).Returns(resource);
+            var saved = false;
+
+            var actual = Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false,
+                () => { saved = true; return new Satellite(); }));
+
+            Assert.AreSame(failure, actual);
+            Assert.IsFalse(saved);
+            CollectionAssert.AreEqual(new[] { "Old" }, resource.Capabilities.Single().Discretes.ToArray());
+            Assert.AreEqual(2, writes.Count);
+            CollectionAssert.AreEqual(new[] { "Old", "New" }, writes[0]);
+            CollectionAssert.AreEqual(new[] { "Old", "Other" }, writes[1]);
+        }
+
+        [TestMethod]
+        public void Execute_SaveFails_DoesNotRemoveExistingCapabilityOption()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old", "New");
+            var resource = CreateResource("Old");
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.Setup(api => api.Update(resource)).Returns(resource);
+
+            Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false,
+                () => throw new InvalidOperationException("DOM save failed")));
+
+            CollectionAssert.AreEqual(new[] { "Old", "New" }, capability.Discretes.ToArray());
+            capabilities.Verify(api => api.Update(It.IsAny<Capability>()), Times.Never);
+        }
+
+        [TestMethod]
+        public void Execute_ResourceRollbackFails_KeepsNewCapabilityOptionAndReportsFailure()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old");
+            var resource = CreateResource("Old");
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            capabilities.Setup(api => api.Update(capability)).Returns(capability);
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.SetupSequence(api => api.Update(resource))
+                .Returns(resource).Throws(new InvalidOperationException("Rollback failed"));
+            var failure = new InvalidOperationException("DOM save failed");
+
+            var error = Assert.ThrowsException<AggregateException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => throw failure));
+
+            Assert.AreSame(failure, error.InnerExceptions[0]);
+            CollectionAssert.AreEqual(new[] { "Old", "New" }, capability.Discretes.ToArray());
+            capabilities.Verify(api => api.Update(capability), Times.Once);
+        }
+
+        [TestMethod]
+        public void Execute_CapabilityRollbackFails_ReportsOriginalAndCleanupFailures()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old");
+            var resource = CreateResource("Old");
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            capabilities.SetupSequence(api => api.Update(capability))
+                .Returns(capability).Throws(new InvalidOperationException("Capability is in use"));
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.Setup(api => api.Update(resource)).Returns(resource);
+            var failure = new InvalidOperationException("DOM save failed");
+
+            var error = Assert.ThrowsException<AggregateException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => throw failure));
+
+            Assert.AreSame(failure, error.InnerExceptions[0]);
+            StringAssert.Contains(error.InnerExceptions[1].Message, "New");
+            StringAssert.Contains(error.InnerExceptions[1].InnerException.Message, "Capability is in use");
         }
 
         [TestMethod]
@@ -169,7 +344,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             var failure = new InvalidOperationException("DOM save failed");
 
             var error = Assert.ThrowsException<AggregateException>(() => CreateSut(resources, capabilities).Execute(
-                new[] { new Transponder { DOMResource = resource.Id } }, "New", () => throw failure));
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => throw failure));
 
             Assert.AreEqual(2, error.InnerExceptions.Count);
             Assert.AreSame(failure, error.InnerExceptions[0]);
@@ -188,7 +363,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             var saved = false;
 
             Assert.ThrowsException<InvalidOperationException>(() => CreateSut(resources, capabilities).Execute(
-                new[] { new Transponder { DOMResource = resource.Id } }, "New",
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false,
                 () => { saved = true; return new Satellite(); }));
 
             Assert.IsFalse(saved);
