@@ -102,14 +102,16 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
 
                 foreach (var calc in CalculateSlots(transponderBandwidth, transponderStartFrequency, transponderDownlinkStartFrequency, offset, step, bandwidth, limit))
                 {
-                    var slot = new TransponderSlot();
-                    slot.TransponderPlan = transponderPlanId;
-                    slot.Name = calc.SlotName;
-                    slot.SlotStartFrequency = calc.StartFrequency;
-                    slot.SlotEndFrequency = calc.StopFrequency;
-                    slot.Bandwidth = bandwidth;
-                    slot.UplinkFreq = calc.UplinkFrequency;
-                    slot.DownlinkFreq = calc.DownlinkFrequency;
+                    var slot = new TransponderSlot
+                    {
+                        TransponderPlan = transponderPlanId,
+                        Name = calc.SlotName,
+                        SlotStartFrequency = calc.StartFrequency,
+                        SlotEndFrequency = calc.StopFrequency,
+                        Bandwidth = bandwidth,
+                        UplinkFreq = calc.UplinkFrequency,
+                        DownlinkFreq = calc.DownlinkFrequency
+                    };
                     slots.Add(slot);
                 }
             }
