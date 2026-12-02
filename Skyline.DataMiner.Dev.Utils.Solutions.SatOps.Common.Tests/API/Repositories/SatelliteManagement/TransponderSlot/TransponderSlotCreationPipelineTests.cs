@@ -12,9 +12,13 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
 
     using Moq;
 
+    using Skyline.DataMiner.Net.Messages.SLDataGateway;
+    using Skyline.DataMiner.Solutions.SatOps.Common.API;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Middleware;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Exceptions;
+    using Skyline.DataMiner.Solutions.SatOps.Common.API.Objects.SatelliteManagement.Transponder;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Objects.SatelliteManagement.TransponderPlan;
+    using Skyline.DataMiner.Solutions.SatOps.Common.API.Objects.SatelliteManagement.TransponderPlanRow;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Objects.SatelliteManagement.TransponderSlot;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteManagement.TransponderPlan;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteManagement.TransponderSlot;
@@ -132,6 +136,31 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             Assert.IsTrue(exception.IsConflict);
             Assert.AreEqual(1, store.Count);
             Assert.AreSame(original, store[0]);
+        }
+
+        [TestMethod]
+        public void Create_PlanExceedsSlotLimit_DoesNotDeleteOrCreateSlots()
+        {
+            var transponder = new Transponder { Bandwidth = 301, StartFrequency = 14000, DownlinkStartFreq = 11000 };
+            var plan = new TransponderPlan { Transponder = transponder.Id };
+            var row = new TransponderPlanRow { TransponderPlan = plan.Id, Bandwidth = 1, StepSize = 1, Offset = 0, Limit = 301 };
+            var api = new Mock<ISatOpsApi> { DefaultValue = DefaultValue.Mock };
+            api.Setup(value => value.TransponderPlans.Read(plan.Id)).Returns(plan);
+            api.Setup(value => value.Transponders.Read(transponder.Id)).Returns(transponder);
+            api.Setup(value => value.TransponderPlanRows.Read(It.IsAny<FilterElement<TransponderPlanRow>>())).Returns(new[] { row });
+            var generator = new TransponderSlotGenerator(api.Object);
+            var planRepository = new Mock<ITransponderPlanRepository>();
+            planRepository.Setup(value => value.Read(It.IsAny<Guid>())).Returns(plan);
+            var repository = new Mock<ITransponderSlotRepository>();
+            var pipeline = repository.Object
+                .WithMiddleware(new TransponderSlotValidationMiddleware(planRepository.Object), generator)
+                .WithMiddleware(new SlotOverlapValidationMiddleware(repository.Object), generator);
+
+            var exception = Assert.ThrowsException<SlotValidationException>(() => pipeline.Create(plan.Id));
+
+            StringAssert.Contains(exception.Detail, "300");
+            repository.Verify(value => value.DeleteSlotsByTransponderPlan(It.IsAny<Guid>()), Times.Never);
+            repository.Verify(value => value.Create(It.IsAny<IEnumerable<TransponderSlot>>()), Times.Never);
         }
 
         [TestMethod]
