@@ -4,6 +4,7 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
     using System.Collections.Generic;
     using System.Linq;
     using Skyline.DataMiner.Solutions.MediaOps.Plan.API;
+    using Skyline.DataMiner.Solutions.MediaOps.Plan.Exceptions;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Constants;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Objects.SatelliteManagement.Satellite;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Objects.SatelliteManagement.Transponder;
@@ -80,6 +81,10 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
             catch (Exception failure)
             {
                 RestoreResources(resources, settings, originalValues, changedResources, oldName, name, failure, addedDiscrete, oldRemovalAttempted);
+                var reason = GetRenameFailureReason(failure);
+                if (reason != null)
+                    throw new RenameException(reason, new[] { failure });
+
                 throw;
             }
         }
@@ -149,7 +154,38 @@ namespace Skyline.DataMiner.Solutions.SatOps.Common.API.Repositories.SatelliteMa
             }
 
             if (errors.Count > 1)
-                throw new AggregateException($"Satellite '{name}' rename failed and rollback was incomplete.", errors);
+            {
+                var reason = GetRenameFailureReason(failure) ?? "This satellite couldn't be renamed.";
+                throw new RenameException(reason + " Some related changes may not have been restored. Contact the SatOps team.", errors);
+            }
+        }
+
+        private static string GetRenameFailureReason(Exception failure)
+        {
+            while (!(failure is MediaOpsException) && failure?.InnerException != null)
+                failure = failure.InnerException;
+
+            var errors = (failure as MediaOpsException)?.TraceData?.ErrorData;
+            if (errors?.OfType<ResourceUpdateWouldQuarantineJobsError>().Any() == true)
+                return "This satellite can't be renamed because the change would affect a booking using a linked transponder.";
+
+            if (errors?.OfType<CapabilityDiscreteValueInUseError>().Any() == true)
+                return "This satellite can't be renamed because its current name is still in use.";
+
+            return null;
+        }
+
+        internal sealed class RenameException : AggregateException
+        {
+            private readonly string message;
+
+            internal RenameException(string message, IEnumerable<Exception> errors)
+                : base(message, errors)
+            {
+                this.message = message;
+            }
+
+            public override string Message => message;
         }
 
         private static CapabilitySettings GetSatelliteSettings(Resource resource, Guid capabilityId)

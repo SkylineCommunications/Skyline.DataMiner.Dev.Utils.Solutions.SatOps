@@ -6,6 +6,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
     using Microsoft.VisualStudio.TestTools.UnitTesting;
     using Moq;
     using Skyline.DataMiner.Solutions.MediaOps.Plan.API;
+    using Skyline.DataMiner.Solutions.MediaOps.Plan.Exceptions;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Constants;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Objects.SatelliteManagement.Satellite;
     using Skyline.DataMiner.Solutions.SatOps.Common.API.Objects.SatelliteManagement.Transponder;
@@ -300,10 +301,16 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
                 .Returns(resource).Throws(new InvalidOperationException("Rollback failed"));
             var failure = new InvalidOperationException("DOM save failed");
 
-            var error = Assert.ThrowsException<AggregateException>(() => CreateSut(resources, capabilities).Execute(
+            var error = Assert.ThrowsException<SatelliteResourceRename.RenameException>(() => CreateSut(resources, capabilities).Execute(
                 new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => throw failure));
 
             Assert.AreSame(failure, error.InnerExceptions[0]);
+            StringAssert.Contains(error.Message, "Some related changes may not have been restored");
+            StringAssert.Contains(error.Message, "Contact the SatOps team");
+            Assert.IsFalse(error.Message.Contains("rollback"));
+            Assert.IsFalse(error.Message.Contains("booking"));
+            StringAssert.Contains(error.ToString(), "DOM save failed");
+            StringAssert.Contains(error.ToString(), "Rollback failed");
             CollectionAssert.AreEqual(new[] { "Old", "New" }, capability.Discretes.ToArray());
             capabilities.Verify(api => api.Update(capability), Times.Once);
         }
@@ -322,7 +329,7 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
             resources.Setup(api => api.Update(resource)).Returns(resource);
             var failure = new InvalidOperationException("DOM save failed");
 
-            var error = Assert.ThrowsException<AggregateException>(() => CreateSut(resources, capabilities).Execute(
+            var error = Assert.ThrowsException<SatelliteResourceRename.RenameException>(() => CreateSut(resources, capabilities).Execute(
                 new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => throw failure));
 
             Assert.AreSame(failure, error.InnerExceptions[0]);
@@ -343,12 +350,76 @@ namespace Skyline.DataMiner.SDM.SatOps.CommonTests.API.Repositories.SatelliteMan
                 .Returns(resource).Throws(new InvalidOperationException("Rollback failed"));
             var failure = new InvalidOperationException("DOM save failed");
 
-            var error = Assert.ThrowsException<AggregateException>(() => CreateSut(resources, capabilities).Execute(
+            var error = Assert.ThrowsException<SatelliteResourceRename.RenameException>(() => CreateSut(resources, capabilities).Execute(
                 new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => throw failure));
 
             Assert.AreEqual(2, error.InnerExceptions.Count);
             Assert.AreSame(failure, error.InnerExceptions[0]);
             StringAssert.Contains(error.InnerExceptions[1].Message, resource.Id.ToString());
+        }
+
+        [TestMethod]
+        public void Execute_BookingConflictWithIncompleteRecovery_ReportsReasonAndWarning()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old", "New");
+            var resource = CreateResource("Old");
+            var failure = new MediaOpsException(new ResourceUpdateWouldQuarantineJobsError());
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.SetupSequence(api => api.Update(resource))
+                .Throws(failure).Throws(new InvalidOperationException("Restore failed"));
+
+            var error = Assert.ThrowsException<SatelliteResourceRename.RenameException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => new Satellite()));
+
+            StringAssert.Contains(error.Message, "booking");
+            StringAssert.Contains(error.Message, "linked transponder");
+            StringAssert.Contains(error.Message, "may not have been restored");
+            Assert.IsFalse(error.Message.Contains("rollback"));
+            Assert.AreSame(failure, error.InnerExceptions[0]);
+            StringAssert.Contains(error.ToString(), "Restore failed");
+        }
+
+        [TestMethod]
+        public void Execute_BookingConflictWithSuccessfulRecovery_ReportsReasonWithoutWarning()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old", "New");
+            var resource = CreateResource("Old");
+            var failure = new MediaOpsException(new ResourceUpdateWouldQuarantineJobsError());
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.SetupSequence(api => api.Update(resource)).Throws(failure).Returns(resource);
+
+            var error = Assert.ThrowsException<SatelliteResourceRename.RenameException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", false, () => new Satellite()));
+
+            StringAssert.Contains(error.Message, "booking");
+            Assert.IsFalse(error.Message.Contains("restored"));
+            Assert.AreSame(failure, error.InnerExceptions[0]);
+        }
+
+        [TestMethod]
+        public void Execute_CapabilityInUse_ReportsReason()
+        {
+            var resources = new Mock<IResourcesRepository>(MockBehavior.Strict);
+            var capabilities = new Mock<ICapabilitiesRepository>(MockBehavior.Strict);
+            var capability = CreateCapability("Old", "New");
+            var resource = CreateResource("Old");
+            var failure = new MediaOpsException(new CapabilityDiscreteValueInUseError());
+            capabilities.Setup(api => api.Read(capability.Id)).Returns(capability);
+            capabilities.SetupSequence(api => api.Update(capability)).Throws(failure).Returns(capability);
+            resources.Setup(api => api.Read(resource.Id)).Returns(resource);
+            resources.Setup(api => api.Update(resource)).Returns(resource);
+
+            var error = Assert.ThrowsException<SatelliteResourceRename.RenameException>(() => CreateSut(resources, capabilities).Execute(
+                new[] { new Transponder { DOMResource = resource.Id } }, "Old", "New", true, () => new Satellite()));
+
+            StringAssert.Contains(error.Message, "current name is still in use");
+            Assert.AreSame(failure, error.InnerExceptions[0]);
         }
 
         [TestMethod]
