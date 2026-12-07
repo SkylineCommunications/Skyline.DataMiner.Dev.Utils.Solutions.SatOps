@@ -96,6 +96,29 @@ foreach (var page in api.Transponders.ReadPaged(pageSize: 500))
 }
 ```
 
+## Live DOM query updates
+
+`Skyline.DataMiner.Solutions.SatOps.GQI.Updates.DomQueryUpdates` manages DOM subscriptions and publishes added, changed, and removed GQI rows. Supply a reader that returns the complete filtered result with unique, stable row keys, and the definitions whose changes can affect those rows:
+
+```csharp
+updates = new DomQueryUpdates(
+    args.DMS.GetConnection(),
+    args.Logger,
+    ReadRows,
+    SatOpsDomDefinitions.Jobs,
+    SatOpsDomDefinitions.Transponders);
+```
+
+Implement `IGQIUpdateable` and `IGQIOnDestroy` on the data source. Forward `OnStartUpdates` to `updates.Start(updater)`, return `new GQIPage(updates.ReadInitial()) { HasNextPage = false }` from `GetNextPage`, and call `updates.Stop()` from both `OnStopUpdates` and `OnDestroy`.
+
+Subscriptions start before the initial page is read. Relevant DOM events are coalesced for 100 ms before the filtered snapshot is read again, outside the SLNet event-dispatch thread. Read failures are logged and retried after one second without deleting the last good snapshot. Status events are watched for the entire module because they do not contain a definition ID.
+
+`SatOpsDomDefinitions` exposes satellite, transponder, plan, plan-row, slot, and MediaOps Plan workflow-job identities. SatOps identities come from the generated DOM model; the workflow-job identity is centralized here because MediaOps Plan 2.0 does not expose it publicly. Each property returns a new identity to protect the generated model from caller mutation.
+
+Filtering, row construction, and row keys remain the responsibility of the data source. Enable **Data retrieval > Update data** on the consuming component and verify [update support for the complete query chain](https://docs.dataminer.services/dataminer/Functions/Dashboards_and_Low_Code_Apps/GQI/Query_updates.html). This helper is not a periodic polling mechanism: each relevant event re-reads the complete result, so use bounded filters for large datasets.
+
+The GQI DevPack and its runtime dependencies must remain free of Automation-dependent assemblies.
+
 The full API surface (repositories, domain models, exposers) is provided by the `Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Common` package, which this DevPack depends on.
 
 ## About
