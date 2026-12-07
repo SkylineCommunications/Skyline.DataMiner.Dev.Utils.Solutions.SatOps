@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/Tests/">
     <Project Path="Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Common.Tests/Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Common.Tests.csproj" />
+    <Project Path="Skyline.DataMiner.Dev.Utils.Solutions.SatOps.GQI.Tests/Skyline.DataMiner.Dev.Utils.Solutions.SatOps.GQI.Tests.csproj" />
   </Folder>
   <Project Path="Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Automation/Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Automation.csproj" Id="ecb7b08f-b30c-4239-a5ef-3b1eb60dbb77" />
   <Project Path="Skyline.DataMiner.Dev.Utils.Solutions.SatOps.GQI/Skyline.DataMiner.Dev.Utils.Solutions.SatOps.GQI.csproj" Id="ecb216c6-89cb-43a0-951f-c62f079a756c" />

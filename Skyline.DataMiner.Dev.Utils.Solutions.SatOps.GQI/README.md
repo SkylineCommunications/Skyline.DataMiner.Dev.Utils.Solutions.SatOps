@@ -121,6 +121,16 @@ The GQI DevPack and its runtime dependencies must remain free of Automation-depe
 
 The full API surface (repositories, domain models, exposers) is provided by the `Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Common` package, which this DevPack depends on.
 
+## Testing
+
+Run the GQI infrastructure tests from the repository root:
+
+```powershell
+dotnet test ".\Skyline.DataMiner.Dev.Utils.Solutions.SatOps.GQI.Tests\Skyline.DataMiner.Dev.Utils.Solutions.SatOps.GQI.Tests.csproj"
+```
+
+The suite exercises the shipped net48 GQI library on the same net8.0 test runtime as the core API tests. It covers snapshot diffs, initial-read concurrency, definition-filtered subscriptions across modules, status events, refresh retries, events during reads, and subscription cleanup.
+
 ## About
 
 Contains the models and helper classes to interact with the SatOps solution from custom GQI data sources.

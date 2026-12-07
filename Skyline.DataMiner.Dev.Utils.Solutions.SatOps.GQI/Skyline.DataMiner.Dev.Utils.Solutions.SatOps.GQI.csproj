@@ -38,6 +38,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+	  <InternalsVisibleTo Include="Skyline.DataMiner.Dev.Utils.Solutions.SatOps.GQI.Tests" />
 	  <ProjectReference Include="..\Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Common\Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Common.csproj" />
 	</ItemGroup>
 </Project>
