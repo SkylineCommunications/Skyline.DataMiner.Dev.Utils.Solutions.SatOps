@@ -28,6 +28,7 @@ At Skyline Communications, we deal in world-class solutions that are deployed by
 | [`Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Automation`](Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Automation/README.md) | Automation script DevPack, built on top of the core library |
 | [`Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Protocol`](Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Protocol/README.md) | Connector (QAction) DevPack, built on top of the core library |
 | `Skyline.DataMiner.Dev.Utils.Solutions.SatOps.Common.Tests` | MSTest unit tests for the core library |
+| `Skyline.DataMiner.Dev.Utils.Solutions.SatOps.GQI.Tests` | MSTest tests for DOM query subscriptions, snapshot updates, retries, and cleanup |
 
 ## Architecture
 
