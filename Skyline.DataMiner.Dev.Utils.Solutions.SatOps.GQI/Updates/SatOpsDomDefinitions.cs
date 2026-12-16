@@ -32,6 +32,11 @@ namespace Skyline.DataMiner.Solutions.SatOps.GQI.Updates
         /// </summary>
         public static DomDefinitionId Satellites => Copy(SlcSatellite_ManagementIds.Definitions.Satellites);
 
+        ///<summary>
+        /// Gets the beam definition
+        /// </summary>
+        public static DomDefinitionId Beams => Copy(SlcSatellite_ManagementIds.Definitions.Beams);
+
         /// <summary>
         /// Gets the transponder definition.
         /// </summary>

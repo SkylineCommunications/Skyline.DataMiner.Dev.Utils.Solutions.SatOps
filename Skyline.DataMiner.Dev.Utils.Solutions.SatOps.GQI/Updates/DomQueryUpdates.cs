@@ -117,6 +117,7 @@ namespace Skyline.DataMiner.Solutions.SatOps.GQI.Updates
             {
                 if (_updater != null)
                 {
+                    _initialRead = false;
                     throw new InvalidOperationException("Updates have already started.");
                 }
 
